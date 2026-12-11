@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>keep playing · 망점</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400&display=swap">
+<style>
+  /* 영문 PP Radio Grotesk — 무료 개인용 라이선스는 공개 웹사이트 사용·파일 공개 업로드를 금지(EULA 2.1, 2.6)해서
+     fonts/ 는 git 에 올리지 않음(.gitignore). 로컬 서버에서만 이 글꼴, GitHub Pages 에서는 Hanken Grotesk 로 대체 */
+  /* NewSM견출고딕 Bold — 이 페이지에 쓰는 글자만 남긴 woff2 (webfonts/). 정식 공개 때 직지소프트 웹 라이선스로 교체 예정 */
+  @font-face { font-family: 'NewSMKyunGothic'; src: local('NewSMKyunGothic Bold'), local('NewSMKyunGothic-Bold'), url('webfonts/NewSMKyunGothic-Bold-sub.woff2') format('woff2'); font-weight: 700; font-display: block; }
+  @font-face { font-family: 'PP Radio Grotesk'; src: url('fonts/PPRadioGrotesk-Regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
+
+  /* 두 가지 모드 — 둘 다 화면 전체에 시소만
+     live    폰: 실제 기울기(deviceorientation)로 시소를 움직임. ?room= 이 있으면 그 데스크톱으로 상태를 보냄
+     mirror  데스크톱: 직접은 못 움직임. 오른쪽 아래 QR 을 폰으로 찍으면 그 폰 화면을 그대로 비춤
+     ?live 로 데스크톱에서도 live 를 강제할 수 있음
+     색: 닿을 때마다 판(+받침) · 배경(+그림자) 이 번갈아 팔레트 안에서 다음 색으로, 글자는 판 색 (--bg, --text 는 매번 JS 가 갱신) */
+  :root { --bg: #98fb9e; --text: #8ebafa; --qr: #2f5a33; --font: 'NewSMKyunGothic', 'NewSM견출고딕', 'PP Radio Grotesk', 'Hanken Grotesk', sans-serif; }   /* 책과 같은 NewSM견출고딕 (로컬 설치본) */
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--bg); overflow: hidden; }
+  body { font-family: var(--font); -webkit-user-select: none; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+
+  .start { position: fixed; inset: 0; display: none; place-items: end center; padding-bottom: calc(36px + env(safe-area-inset-bottom));
+           font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); background: transparent; border: 0; font-family: var(--font); }
+  body.live.waiting .start { display: grid; }
+
+  /* mirror 오른쪽 아래 QR — 점과 둥근 모서리. 색은 팔레트에서 배경과 가장 대비되는 색을, 찍힐 만큼 진하게 */
+  .qr { position: fixed; right: max(12px, 2.2vw); top: max(12px, 2.2vw); width: 132px; height: 132px;   /* 오른쪽 위, 윗장 문장과 같은 여백 */ display: none; color: var(--qr); }
+  .qr svg { display: block; width: 100%; height: 100%; }
+  body.has-room:not(.live):not(.paired) .qr { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button class="start" id="start" type="button">눌러서 시작</button>
+<div class="qr" id="qr"></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+/* ───────── 설정 ───────── */
+const CFG = {
+  // 네온 파스텔 팔레트 (그녀 시안: 민트 배경 · 페리윙클 판 · 카키 받침). 착지할 때마다 요소 하나씩 이 안에서 바뀜
+  palette: ['#98fb9e', '#8ebafa', '#b9ae8b', '#c9a7ff', '#ffa3d6', '#eef57c', '#ff9a78', '#84ece2'],
+  start: { bg: 0, plank: 1, base: 2, shadow: 7 },        // 처음 색 (palette 번호). 글자는 판과 같은 색
+  // 닿을 때마다 번갈아: 판(+받침) → 배경(+그림자) → 판(+받침) … — 매번 큰 면이 바뀌어 눈에 보이게
+  steps: [['plank', 'base'], ['bg', 'shadow']],
+  jump: 3,                                               // 팔레트에서 몇 칸 건너뛴 색으로 (가까운 색끼리만 돌지 않게)
+  lean: 15,                 // 세로 화면에서 판이 수직에서 기운 각도 (°) — 90° 만 돌리면 30°
+  fill: 0.92,               // 시소가 남은 화면을 채우는 비율 (폰)
+  fillDesk: 0.96,           // 데스크톱
+  // 책처럼 문장이 바뀜: 윗장(어떻게) = 오른쪽 끝이 닿을 때마다 다음, 아랫장(무엇을) = 왼쪽 끝이 닿을 때마다 다음 (착지 횟수로만 정해져 폰·데스크톱이 같음)
+  tops: ["권투 선수처럼 외치며:", "체스 선수처럼 속삭이듯:", "쥐와 곰이 춤추듯:", "솔직하게 말하면:", "안다고 믿으며:", "모른다고 인정하고:", "모르는 채로:", "할 수 있으니:", "할 수 없더라도:", "할 수 없음을 받아들이고:", "얼굴을 마주하고:", "마음을 쓰면서:", "속마음을 숨기지 않고:", "좋아하는 마음으로:", "헤매면서:", "이제 알았으니:", "작은 길을 따라:", "세상을 함께 알아가려는 친구들과:"],
+  bots: ["생각이 살아가는 길을 따라가라", "동시대에서 한 발 비켜서라", "모른다는 것을 기억하라", "멈춰도 좋다", "마음을 숨기지 마라", "솔직하게 말하라", "얼굴을 보고 이야기하자고 고집하라", "붐비는 길을 피해 작은 길로 다녀라", "윗장을 한 번 더 넘겨라", "나만의 놀이판을 만들어라", "끝나지 않는 게임을 하라", "갖지 않은 것을, 원하지 않는 사람에게 주어라", "소리 내어 읽어라", "마음 쓰는 사람에게만 마음을 써라", "‘안다’와 ‘모른다’ 너머로 가라", "소리치는 대신 속삭여라", "경쟁 대신 우정을", "효율보다 감응을 택하라", "이기는 대신 헤매라", "이 짝을 한동안 그대로 두어라", "가르치는 대신 배워라", "체스의 수 대신 춤의 스텝을", "이 책을 다른 사람에게 건네라", "계속 게임을 하라"],
+  ink: '#1d1d1b',          // 글자·그래픽은 검정 하나 (책과 같은 먹색). 색은 배경만 바뀜
+  // 기울기 → 시소
+  sens: 0.09,               // 시작 자세에서 이만큼(sin) 기울이면 최대로 당김 (~5°)
+  dead: 0.015,              // 이보다 작은 기울기는 무시 (가만히 들고 있으면 멈춤, ~1°)
+  sideways: 0.7,            // 좌우로 기울여도 움직이게 — 판이 거의 세로라 원래는 좌우 기울기가 잘 안 먹힘
+  accel: 18,                // 당기는 힘
+  damp: 0.8,
+  restitution: 0.22,        // 닿고 튕기는 정도
+  // 소리 — 새로 바뀐 색 하나 = 음 하나 (palette 와 같은 순서, Hz). 펜타토닉 C5–E6
+  notes: [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51],
+  volume: 0.8,
+};
+
+const L = 1.8, P = 0.55, A = Math.asin(P / L), W_ = 0.26, TH = 0.14;   // 정면이라 판 두께를 조금 두껍게 (책 시소 비율)   // 판 반 길이 · 받침 높이 · 최대 기울기 · 판 반 폭 · 두께 (m)
+const FW = 0.36, FD = 0.32, POST_H = 0.42, POST_U = 0.84, POST_W = 0.055;   // 받침 반 폭 · 반 깊이 · 손잡이 높이 · 위치(판 반 길이 비율) · 반 굵기                                              // 받침 반 폭 · 반 깊이
+const params = new URLSearchParams(location.search);
+const mobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+const LIVE = params.has('live') || params.has('room') || params.has('r') || mobile;
+document.body.classList.toggle('live', LIVE);
+
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+let cw = 0, ch = 0, dpr = 1;
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  dpr = Math.min(3, window.devicePixelRatio || 1);
+  cw = r.width; ch = r.height;
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+}
+addEventListener('resize', resize);
+
+/* ───────── 색 ─────────
+   총 착지 횟수 n 만으로 정해짐 → 폰과 데스크톱이 같은 n 이면 같은 색. 어느 끝이든 닿을 때마다 CFG.steps 를 번갈아
+   판(+받침) 또는 배경(+그림자) 이 팔레트에서 jump 칸 건너뛴 색으로 바뀜 (서로 붙는 면끼리 같은 색은 건너뜀). */
+const hex2rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgb2hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const shade = (h, k) => rgb2hex(hex2rgb(h).map((v) => v * k));          // 면 그늘: 같은 색을 k 배로 어둡게
+const lum = (h) => { const c = hex2rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const paletteCache = [{ ...CFG.start }];
+function colorsAt(n) {
+  const N = CFG.palette.length;
+  while (paletteCache.length <= n) {
+    const prev = paletteCache[paletteCache.length - 1], c = { ...prev }, i = paletteCache.length - 1;
+    for (const el of CFG.steps[i % CFG.steps.length]) {
+      // 겹치면 안 되는 짝: 배경 ↔ 전부, 판 ↔ 받침 · 그림자
+      const clash = { bg: ['plank', 'base', 'shadow'], plank: ['bg', 'base', 'shadow'], base: ['bg', 'plank'], shadow: ['bg', 'plank'] }[el];
+      let v = (prev[el] + CFG.jump) % N;
+      for (let t = 0; t < N && clash.some((o) => c[o] === v); t++) v = (v + 1) % N;
+      c[el] = v;
+    }
+    c.changed = c[CFG.steps[i % CFG.steps.length][0]];
+    paletteCache.push(c);
+  }
+  return paletteCache[n];
+}
+/** QR 색: 팔레트에서 배경과 가장 대비되는 색을, 대비 4.5 가 될 때까지 진하게 (파스텔끼리는 휴대폰 카메라가 못 읽음) */
+function qrColor(bg) {
+  let best = CFG.palette.reduce((a, b) => (contrast(b, bg) > contrast(a, bg) ? b : a));
+  for (let k = 1; k > 0.1 && contrast(best, bg) < 4.5; k -= 0.05) best = shade(best, 0.92);
+  return best;
+}
+
+/* ───────── 장면 좌표 ─────────
+   시소는 아이소메트릭 가로 장면으로 그리고, 세로 화면(폰)이면 통째로 돌려 얹음 (판이 수직에서 CFG.lean 만큼 기움).
+   데스크톱은 가로로 놓인 원래 장면. */
+const C30 = Math.cos(Math.PI / 6);
+const isoU = (x, y, z) => [x, -z];                                     // 정면(입면) — 책의 시소처럼. 1 m = 1 단위
+function scenePts(phs) {   // 그리는 것 — 판 · 땅 그림자 · 받침 (주어진 기울기들에서) 의 윤곽 점 (m 단위)
+  const pts = [];
+  for (const x of [-FW, FW]) for (const y of [-FD, FD]) pts.push(isoU(x, y, 0));
+  for (const ph of phs) {
+    const c = Math.cos(ph), sn = Math.sin(ph);
+    const Bm = (u, y, z) => isoU(u * c + z * sn, y, P - u * sn + z * c);
+    for (const u of [-L, L]) for (const y of [-W_, W_]) {
+      for (const z of [0, TH + POST_H]) pts.push(Bm(u, y, z));   // 손잡이 꼭대기까지
+      pts.push(isoU(u * c, y, 0));
+    }
+  }
+  return pts;
+}
+const allPts = scenePts([-A, 0, A]), levelPts = scenePts([0]);
+const turn = (q, th) => [q[0] * Math.cos(th) - q[1] * Math.sin(th), q[0] * Math.sin(th) + q[1] * Math.cos(th)];
+const box = (pts) => {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+};
+
+/* 문장: 데스크톱만. 화면 맨 위에 붙여 한 줄로, 좌우·위 여백이 거의 같게 (폰은 시소만) */
+function captionLayout() {
+  if (LIVE) return null;
+  const font = (sz) => `700 ${sz}px ${getComputedStyle(document.body).getPropertyValue('--font')}`;
+  const m = Math.max(12, cw * 0.022);                                     // 위 · 좌우 여백
+  ctx.font = font(100);
+  const longest = Math.max(...CFG.tops.map((t) => ctx.measureText(t).width)), sz = Math.min((cw - 2 * m) / (longest / 100), ch * 0.075);   // 모든 윗장 문장이 같은 크기 (가장 긴 문장이 한 줄에 들어가게)
+  ctx.font = font(sz);
+  const t = ctx.measureText('권투 선수처럼 외치며:');
+  // 글자 윗면(대문자 T 꼭대기)을 여백 m 에 맞춤
+  return { font: font(sz), x: m, y: m + t.actualBoundingBoxAscent, bottom: m + t.actualBoundingBoxAscent + t.actualBoundingBoxDescent };
+}
+
+function layout(cap) {   // 회전 각 · 1 m 픽셀 · 원점 (화면 좌표 = 원점 + U × turn(장면 좌표))
+  const th = ch > cw ? Math.PI / 2 + CFG.lean * Math.PI / 180 : 0;   // 정면 판은 가로라 세로 화면에선 90° + lean
+  const all = box(allPts.map((q) => turn(q, th))), lv = box(levelPts.map((q) => turn(q, th)));
+  // 가운데 = 수평일 때 상자의 중심. 크기 = 그 중심에서 양쪽 끝까지 기울였을 때 가장 먼 곳까지가 남은 영역 안에 들도록
+  const top = cap ? cap.bottom + ch * 0.02 : 56, bottom = LIVE ? 84 : ch * 0.03;   // 폰: 위 다이내믹 아일랜드 · 아래 'tap to play' 자리
+  const aw = cw, ah = ch - top - bottom;
+  const mx = (lv.x0 + lv.x1) / 2, my = (lv.y0 + lv.y1) / 2;
+  const hw = Math.max(mx - all.x0, all.x1 - mx), hh = Math.max(my - all.y0, all.y1 - my);
+  const f = LIVE ? CFG.fill : CFG.fillDesk;
+  if (!LIVE) {   // 데스크톱: 세로는 양쪽 끝까지 기울인 전체 범위의 가운데에 (수평 중심 기준이면 위가 꽉 차고 아래가 남음)
+    const U = Math.min(aw * f / (2 * hw), ah * f / (all.y1 - all.y0));
+    return { th, U, ox: aw / 2 - mx * U, oy: top + ah / 2 - (all.y0 + all.y1) / 2 * U };
+  }
+  const U = Math.min(aw * f / (2 * hw), ah * f / (2 * hh));
+  return { th, U, ox: aw / 2 - mx * U, oy: top + ah / 2 - my * U };
+}
+
+/* ───────── 시소 물리 ─────────
+   s: −1…+1, +1 = 왼쪽(−x) 끝이 땅에 닿음. 기울어진 쪽으로 당겨져 떨어지고, 끝에서 짧게 튕김.
+   끝이 제법 빠르게 닿으면 '착지' — 요소 하나의 색이 바뀌고 소리. 안 기울이면 한쪽에 내려앉은 채 멈춤. */
+const st = { s: 1, v: 0, hits: [0, 0], k: [0, 0], armed: [true, true] };   // hits[0] 왼쪽, [1] 오른쪽 · k 착지 세기 0…1
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+function step(dt, input, now) {
+  const g = Math.abs(input) < CFG.dead ? 0 : input;
+  st.v += (CFG.accel * g - CFG.damp * st.v) * dt;
+  st.s += st.v * dt;
+  if (st.s < 0.5) st.armed[0] = true;   // 반 넘게 떠났다 와야 다음 착지로 셈 (튕겼다 다시 떨어지는 건 안 셈)
+  if (st.s > -0.5) st.armed[1] = true;
+  for (const e of [1, -1]) {
+    if (st.s * e > 1) {
+      st.s = e;
+      const imp = st.v * e;
+      const i = e > 0 ? 0 : 1;
+      if (imp > 0.9 && st.armed[i]) {   // 착지
+        const k = clamp01((imp - 0.9) / 7.5);   // 끝까지 확 기울이면 ~0.9, 살살이면 ~0.4
+        st.armed[i] = false; st.hits[i]++; st.k[i] = k;
+        sound(i, k, colorsAt(st.hits[0] + st.hits[1]).changed);
+        if (LIVE && navigator.vibrate) navigator.vibrate(Math.round(8 + 22 * k));
+      }
+      st.v = imp > 0.9 ? -st.v * CFG.restitution : 0;
+    }
+  }
+}
+
+/* ───────── 소리 ─────────
+   닿을 때: 낮은 '툭' (사인 110→48Hz 로 떨어지는 짧은 음) + 새로 바뀐 색에 맞는 음 (마림바처럼 4배음이 빨리 사라짐).
+   세게 닿을수록 크게. 브라우저는 사용자가 한 번 누르기 전엔 소리를 막아서, 첫 탭/클릭 때 켬. */
+let ac = null;
+function unlockAudio() {
+  try {
+    // iOS: 'playback' 이면 무음 스위치가 켜져 있어도 소리가 남 (Safari 17+, 기본값은 무음 스위치를 따름)
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state !== 'running') ac.resume();
+    // iOS 는 탭하는 그 순간 실제로 뭔가를 재생해야 소리를 열어 줌 — 들리지 않는 아주 짧은 소리 하나
+    const b = ac.createBufferSource(); b.buffer = ac.createBuffer(1, 1, 22050); b.connect(ac.destination); b.start(0);
+  } catch (_) { ac = null; }
+}
+function sound(i, k, ci) {
+  if (!ac) return;
+  if (ac.state !== 'running') { ac.resume(); return; }   // iOS 는 전화·잠금 뒤 'interrupted' 가 됨
+  const t = ac.currentTime, out = ac.createGain(), pan = ac.createStereoPanner ? ac.createStereoPanner() : null;
+  out.gain.value = CFG.volume;
+  if (pan) { pan.pan.value = i ? -0.35 : 0.35; out.connect(pan); pan.connect(ac.destination); } else out.connect(ac.destination);
+  const tone = (f, f2, peak, dur, type = 'sine') => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur * 0.6);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.02);
+  };
+  tone(110, 48, 0.12 + 0.35 * k, 0.16);                         // 툭
+  const f = CFG.notes[ci % CFG.notes.length];
+  tone(f, 0, 0.05 + 0.16 * k, 0.7 + 0.8 * k);                   // 색의 음
+  tone(f * 4, 0, 0.02 + 0.05 * k, 0.12);                        // 맑은 배음 (금방 사라짐)
+}
+
+/* 기울기 입력: 시작 자세에서 기운 정도를 판 방향(화면에서 오른쪽 끝 → 왼쪽 끝)에 투영 */
+function plankDir(Lo) {
+  const a = turn(isoU(-L * Math.cos(A), 0, P), Lo.th), b = turn(isoU(L * Math.cos(A), 0, P), Lo.th);
+  const dx = a[0] - b[0], dy = a[1] - b[1], n = Math.hypot(dx, dy) || 1;
+  return [dx / n, dy / n];
+}
+// 화면 좌표계에서 본 기울기 (x 오른쪽, y 아래쪽). sin(beta) 를 그대로 쓰면 폰을 세워 들었을 때 거의 안 변해서 각도 차이로
+const wrap = (a) => ((a + 540) % 360) - 180;
+const tiltOf = (o, b) => [Math.sin(wrap(o.gamma - b.gamma) * Math.PI / 180), Math.sin(wrap(o.beta - b.beta) * Math.PI / 180)];
+
+/* ───────── 그리기 — 책 아랫장처럼 망점(45° 둥근 점)으로. 검정 대신 팔레트 색: 판·받침·그림자가 각자 자기 색 점 ─────────
+   1) 작은 마스크 캔버스에 세 층을 R(그림자) G(받침) B(판+손잡이) 채널로 그림 (그림자는 흐리게)
+   2) 45° 격자 칸마다 세 층의 농도를 읽어 점 반지름 ∝ √농도 로 찍음. 진한 곳은 점이 서로 붙어 덩어리처럼 (책의 AM 망점) */
+const mk = document.createElement('canvas'), mx = mk.getContext('2d', { willReadFrequently: true });
+const HT = { scale: 0.5, pitch: 0.03, shadow: 0.6, contact: 0.85, base: 0.8, plank: 0.86, rmax: 0.62 };   // pitch = 1 m 의 비율 (판 길이 ≈ 85칸, 책과 비슷한 굵기) · rmax: 진한 곳에서 점이 살짝 붙고 사이 구멍은 남게
+let shownN = -1;
+function draw(now) {
+  const n = st.hits[0] + st.hits[1], pal = CFG.palette, N = pal.length;
+  const bg = pal[(CFG.start.bg + n * CFG.jump) % N], plank = CFG.ink, base = CFG.ink, shadowC = CFG.ink, text = CFG.ink;   // 닿을 때마다 배경만 다음 색
+  const topLine = CFG.tops[st.hits[1] % CFG.tops.length], botLine = CFG.bots[st.hits[0] % CFG.bots.length];
+  if (n !== shownN) {
+    shownN = n;
+    const s = document.documentElement.style;
+    s.setProperty('--bg', bg); s.setProperty('--text', text); s.setProperty('--qr', CFG.ink);
+  }
+  const cap = captionLayout(), Lo = layout(cap), U = Lo.U;
+  const phi = st.s * A, c = Math.cos(phi), sn = Math.sin(phi);
+  const F = (x, z) => { const q = turn([x * U, -z * U], Lo.th); return [Lo.ox + q[0], Lo.oy + q[1]]; };   // 장면(m) → 화면(px)
+  const B = (u, z) => F(u * c + z * sn, P - u * sn + z * c);                                               // 판 좌표 → 화면
+
+  if (LIVE) {   // 폰: 시소 그림 없이 판 자리에 아랫장 문장만 (판처럼 기울어짐)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = bg; ctx.fillRect(0, 0, cw, ch);
+    const a0 = B(-L, TH / 2), a1 = B(L, TH / 2); let ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
+    if (Math.cos(Lo.th) < 0) ang += Math.PI;   // 뒤집을지는 수평 자세 기준으로 한 번만 정함 (기울다가 갑자기 거꾸로 뒤집히지 않게)
+    const fam = getComputedStyle(document.body).getPropertyValue('--font'), mid = [cw / 2, (56 + ch - 84) / 2];   // 화면 가운데 (위 아일랜드 · 아래 '눌러서 시작' 자리 뺀)
+    ctx.font = `700 100px ${fam}`;
+    const longest = Math.max(...CFG.bots.map((t) => ctx.measureText(t).width)), dev = Math.abs(Math.PI / 2 - Math.abs(Lo.th)) + A, len = Math.min((ch - 140) * 0.92, cw * 0.9 / Math.max(0.2, Math.sin(dev))), fs = 100 * len / longest;   // 모든 문장 같은 크기: 가장 긴 문장이 가장 많이 기울어도 화면 안에
+    ctx.save(); ctx.translate(mid[0], mid[1]); ctx.rotate(ang);
+    ctx.font = `700 ${fs}px ${fam}`; ctx.fillStyle = text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(botLine, 0, 0); ctx.restore();
+    return Lo;
+  }
+  // 1) 마스크
+  const S = HT.scale, mw = Math.max(1, Math.ceil(cw * S)), mh = Math.max(1, Math.ceil(ch * S));
+  if (mk.width !== mw || mk.height !== mh) { mk.width = mw; mk.height = mh; }
+  mx.setTransform(1, 0, 0, 1, 0, 0); mx.globalCompositeOperation = 'source-over'; mx.filter = 'none';
+  mx.fillStyle = '#000'; mx.fillRect(0, 0, mw, mh);
+  mx.setTransform(S, 0, 0, S, 0, 0); mx.globalCompositeOperation = 'lighter';
+  const poly = (pts, col) => { mx.beginPath(); pts.forEach((q, i) => (i ? mx.lineTo(q[0], q[1]) : mx.moveTo(q[0], q[1]))); mx.closePath(); mx.fillStyle = col; mx.fill(); };
+  const ch8 = (v) => Math.round(255 * v);
+  // 그림자: 판 길이만큼 땅에 깔린 얇은 띠(흐림) + 받침 발치에 더 진하게
+  mx.filter = `blur(${Math.max(1, U * 0.05 * S)}px)`;
+  const half = L * c + 0.08;
+  poly([F(-half, 0.035), F(half, 0.035), F(half, -0.035), F(-half, -0.035)], `rgb(${ch8(HT.shadow)},0,0)`);
+  mx.filter = `blur(${Math.max(1, U * 0.035 * S)}px)`;
+  poly([F(-FW * 1.25, 0.03), F(FW * 1.25, 0.03), F(FW * 1.25, -0.03), F(-FW * 1.25, -0.03)], `rgb(${ch8(HT.contact - HT.shadow)},0,0)`);
+  mx.filter = 'none';
+  // 받침: 삼각형
+  poly([F(-FW, 0), F(0, P), F(FW, 0)], `rgb(0,${ch8(HT.base)},0)`);
+  // 판 + 손잡이 두 개
+  const pc = `rgb(0,0,${ch8(HT.plank)})`;
+  poly([B(-L, 0), B(L, 0), B(L, TH), B(-L, TH)], pc);
+  for (const e of [-1, 1]) { const u = e * L * POST_U; poly([B(u - POST_W, TH * 0.5), B(u + POST_W, TH * 0.5), B(u + POST_W, TH + POST_H), B(u - POST_W, TH + POST_H)], pc); }
+  const px = mx.getImageData(0, 0, mw, mh).data;
+
+  // 2) 망점
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, cw, ch);
+  const p = Math.max(3.5, U * HT.pitch), R2 = Math.SQRT1_2;
+  const paths = [new Path2D(), new Path2D(), new Path2D()];            // 그림자 · 받침 · 판 (이 순서로 겹쳐 찍음)
+  const D = Math.hypot(cw, ch) / 2, cx0 = cw / 2, cy0 = ch / 2, nmax = Math.ceil(D / p);
+  for (let j = -nmax; j <= nmax; j++) for (let i = -nmax; i <= nmax; i++) {
+    const x = cx0 + (i - j) * p * R2, y = cy0 + (i + j) * p * R2;        // 45° 격자
+    if (x < -p || y < -p || x > cw + p || y > ch + p) continue;
+    const mxp = Math.min(mw - 1, Math.max(0, Math.round(x * S))), myp = Math.min(mh - 1, Math.max(0, Math.round(y * S))), o = (myp * mw + mxp) * 4;
+    for (let k = 0; k < 3; k++) {
+      const v = px[o + k] / 255; if (v < 0.04) continue;
+      const r = p * HT.rmax * Math.sqrt(v);
+      paths[k].moveTo(x + r, y); paths[k].arc(x, y, r, 0, Math.PI * 2);
+    }
+  }
+  ctx.fillStyle = shadowC; ctx.fill(paths[0]);
+  ctx.fillStyle = base; ctx.fill(paths[1]);
+  ctx.fillStyle = plank; ctx.fill(paths[2]);
+
+  // 데스크톱: 판 위 문장 없음 (문장은 폰에만)
+
+  // 문장 — 데스크톱만, 화면 맨 위
+  if (cap) { ctx.font = cap.font; ctx.fillStyle = text; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(topLine, cap.x, cap.y); }
+  return Lo;
+}
+
+/* ───────── QR — 점 모듈 + 둥근 사각 파인더. 주소를 짧게(?r=4글자) 해서 칸 수를 29×29 로 (currentColor 라 CSS --qr 로 색이 바뀜) ───────── */
+function qrSvg(text) {   // 책 카드와 같은 모양: 네모 모듈 그대로 (점·둥근 모서리 없음)
+  const q = qrcode(0, 'L'); q.addData(text); q.make();
+  const n = q.getModuleCount(); let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n} ${n}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" fill="currentColor"><path d="${d}"/></svg>`;
+}
+
+/* ───────── 입력 ───────── */
+// live: 실제 기울기. 처음 탭(iOS 권한)한 순간의 자세를 0 으로
+let ori = null, base = null;   // 지금 / 시작 자세의 { beta, gamma } (°)
+function onOri(e) {
+  if (e.beta == null) return;
+  ori = { beta: e.beta, gamma: e.gamma || 0 };
+  if (!base) base = { ...ori };
+}
+async function begin() {
+  unlockAudio();
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      if (await DeviceOrientationEvent.requestPermission() !== 'granted') return;
+    }
+  } catch (_) { return; }
+  addEventListener('deviceorientation', onOri);
+  base = null;
+  document.body.classList.remove('waiting');
+}
+if (LIVE) {
+  document.body.classList.add('waiting');
+  document.getElementById('start').addEventListener('click', begin);
+  canvas.addEventListener('dblclick', () => { base = null; });   // 두 번 탭: 지금 자세를 다시 0 으로
+}
+
+addEventListener('pointerdown', unlockAudio);   // 아무 데나 누르면 소리 켜짐 (mirror 의 첫 클릭, live 에서 소리가 끊겼을 때 다시 탭)
+addEventListener('touchend', unlockAudio);
+
+/* ───────── 폰 ↔ 데스크톱 ─────────
+   데스크톱(mirror): 방 번호를 만들고 QR 에 '?room=방' 주소를 담음. 폰이 보내는 상태(시소 위치 · 착지 횟수 · 세기)를 그대로 그림.
+   폰(live + room): 매 프레임 상태를 두 길로 동시에 보냄 — 데스크톱은 먼저 도착한 것(번호가 더 큰 것)만 씀.
+     ① PeerJS: 폰↔데스크톱 직접 (빠름). 네트워크에 따라 직접 연결이 막힐 때가 있음
+     ② 공개 MQTT 브로커(EMQX)를 거쳐 전달: 조금 느리지만 거의 어디서나 됨 (10-25 실제 폰에서 ① 이 안 붙어서 추가) */
+const ROOM = params.get('r') ? 'keepplaying-' + params.get('r') : params.get('room');   // QR 주소엔 짧은 r 만
+const BROKER = 'wss://broker.emqx.io:8084/mqtt', TOPIC = (id) => 'keepplaying/v1/' + id;
+let conn = null, mq = null, remote = null, remoteAt = -1e9, seq = 0, lastSeq = -1;
+function receive(m) {
+  if (!m || typeof m.n !== 'number') return;
+  if (performance.now() - remoteAt < 1500 && m.n <= lastSeq) return;   // 다른 길로 늦게 온 옛 상태는 버림 (끊겼다 새로 열린 폰은 번호가 0 부터라 받음)
+  lastSeq = m.n; remote = m; remoteAt = performance.now();
+}
+function hostRoom() {
+  const r = Math.random().toString(36).slice(2, 6), id = 'keepplaying-' + r;
+  const url = location.origin + location.pathname + '?r=' + r;
+  if (typeof qrcode !== 'undefined') document.getElementById('qr').innerHTML = qrSvg(url);
+  document.getElementById('qr').dataset.url = url;
+  document.body.classList.add('has-room');
+  // ② MQTT
+  if (typeof mqtt !== 'undefined') {
+    mq = mqtt.connect(BROKER, { reconnectPeriod: 2000, clean: true });
+    mq.on('connect', () => mq.subscribe(TOPIC(id)));
+    mq.on('message', (_, buf) => { try { receive(JSON.parse(buf.toString())); } catch (_) {} });
+  }
+  // ① PeerJS
+  if (typeof Peer !== 'undefined') {
+    const peer = new Peer(id);
+    peer.on('connection', (c) => {
+      if (conn) conn.close();
+      conn = c;
+      c.on('data', receive);
+      c.on('close', () => { if (conn === c) conn = null; });
+    });
+    peer.on('disconnected', () => peer.reconnect());
+  }
+}
+function joinRoom() {
+  if (typeof mqtt !== 'undefined' && !mq) mq = mqtt.connect(BROKER, { reconnectPeriod: 2000, clean: true });
+  if (typeof Peer === 'undefined') return;
+  const peer = new Peer();
+  peer.on('open', () => {
+    const c = peer.connect(ROOM, { reliable: false });
+    c.on('open', () => { conn = c; });
+    c.on('close', () => { if (conn === c) conn = null; peer.destroy(); setTimeout(joinRoom, 1500); });
+  });
+  peer.on('error', (e) => { if (e.type === 'peer-unavailable' || e.type === 'network') { peer.destroy(); setTimeout(joinRoom, 3000); } });
+}
+if (LIVE && ROOM) joinRoom();
+if (!LIVE) hostRoom();
+
+/** 폰 → 데스크톱 한 프레임 상태. MQTT 는 1초에 30번만 (공개 브로커라 너무 잦으면 막힐 수 있음) */
+let mqAt = 0;
+function sendState(now) {
+  if (!ROOM) return;
+  const m = { n: ++seq, s: +st.s.toFixed(4), h: st.hits, k: st.k.map((k) => +k.toFixed(3)) };
+  if (conn && conn.open) conn.send(m);
+  if (mq && mq.connected && now - mqAt > 33) { mqAt = now; mq.publish(TOPIC(ROOM), JSON.stringify(m), { qos: 0 }); }
+}
+/** 데스크톱: 받은 상태를 그대로 적용. 착지 횟수가 늘면 그때 소리 (데스크톱도 한 번 클릭해 두면 소리 남) */
+function applyRemote() {
+  const m = remote;
+  st.s += (m.s - st.s) * 0.45;   // 중계(MQTT)로 오면 1초 30번이라 그 사이를 부드럽게 이음
+  for (const i of [0, 1]) if (m.h[i] !== st.hits[i]) {
+    const landed = m.h[i] > st.hits[i];
+    st.hits[i] = m.h[i]; st.k[i] = m.k[i];
+    if (landed) sound(i, m.k[i], colorsAt(st.hits[0] + st.hits[1]).changed);
+  }
+}
+
+/* ───────── 루프 ───────── */
+let last = performance.now(), Lo = null;
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  if (!cw) resize();
+  if (params.has('demo')) { step(dt, Math.sin(now / 900) > 0 ? 1 : -1, now); }
+  else if (!LIVE) {   // mirror: 폰이 보내는 동안만 움직이고, 아니면 그 자리에 멈춰 있음
+    const paired = remote && now - remoteAt < 1500;
+    document.body.classList.toggle('paired', !!paired);
+    if (paired) applyRemote();
+  } else if (Lo) {
+    const d = plankDir(Lo);
+    let input = 0;
+    if (ori && base) {
+      const t = tiltOf(ori, base), dx = Math.sign(d[0] || 1) * Math.max(Math.abs(d[0]), CFG.sideways);
+      input = (t[0] * dx + t[1] * d[1]) / CFG.sens;
+    }
+    step(dt, Math.max(-1, Math.min(1, input)), now);
+    sendState(now);
+  }
+  Lo = draw(now);
+  requestAnimationFrame(frame);
+}
+Promise.all([
+  document.fonts.load("400 24px 'PP Radio Grotesk'").catch(() => {}),
+  document.fonts.load("400 24px 'Hanken Grotesk'").catch(() => {}),
+  document.fonts.load("700 24px 'NewSMKyunGothic'").catch(() => {}),
+]).then(() => { resize(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
