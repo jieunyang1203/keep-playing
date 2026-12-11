@@ -28,6 +28,8 @@
   .start { position: fixed; inset: 0; display: none; place-items: end center; padding-bottom: calc(36px + env(safe-area-inset-bottom));
            font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); background: transparent; border: 0; font-family: var(--font); }
   body.live.waiting .start { display: grid; }
+  .start small { display: none; font-size: 15px; font-weight: 700; margin-top: 6px; opacity: .55; }
+  body.solo .start small { display: block; }
 
   /* mirror 오른쪽 아래 QR — 점과 둥근 모서리. 색은 팔레트에서 배경과 가장 대비되는 색을, 찍힐 만큼 진하게 */
   .qr { position: fixed; right: max(12px, 2.2vw); top: max(12px, 2.2vw); width: 132px; height: 132px;   /* 오른쪽 위, 윗장 문장과 같은 여백 */ display: none; color: var(--qr); }
@@ -37,7 +39,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<button class="start" id="start" type="button">눌러서 시작</button>
+<button class="start" id="start" type="button"><span>눌러서 시작<small>폰을 좌우로 기울여 보세요</small></span></button>
 <div class="qr" id="qr"></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
@@ -84,6 +86,9 @@ const params = new URLSearchParams(location.search);
 const mobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 const LIVE = params.has('live') || params.has('room') || params.has('r') || mobile;
 document.body.classList.toggle('live', LIVE);
+// 폰 혼자 (책 카드 QR 로 바로 들어옴, 연결 번호 없음): 책 한 장처럼 — 위 윗장 문장 고정, 아래 아랫장 문장이 판처럼 기울어짐, 위아래 배경 두 색
+const SOLO = LIVE && !(params.get('r') || params.get('room'));
+document.body.classList.toggle('solo', SOLO);
 
 const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
 let cw = 0, ch = 0, dpr = 1;
@@ -167,7 +172,7 @@ function captionLayout() {
 }
 
 function layout(cap) {   // 회전 각 · 1 m 픽셀 · 원점 (화면 좌표 = 원점 + U × turn(장면 좌표))
-  const th = ch > cw ? Math.PI / 2 + CFG.lean * Math.PI / 180 : 0;   // 정면 판은 가로라 세로 화면에선 90° + lean
+  const th = ch > cw && !SOLO ? Math.PI / 2 + CFG.lean * Math.PI / 180 : 0;   // 폰 혼자일 땐 판을 가로로 (좌우로 기울이면 움직임)   // 정면 판은 가로라 세로 화면에선 90° + lean
   const all = box(allPts.map((q) => turn(q, th))), lv = box(levelPts.map((q) => turn(q, th)));
   // 가운데 = 수평일 때 상자의 중심. 크기 = 그 중심에서 양쪽 끝까지 기울였을 때 가장 먼 곳까지가 남은 영역 안에 들도록
   const top = cap ? cap.bottom + ch * 0.02 : 56, bottom = LIVE ? 84 : ch * 0.03;   // 폰: 위 다이내믹 아일랜드 · 아래 'tap to play' 자리
@@ -288,7 +293,32 @@ function draw(now) {
   const F = (x, z) => { const q = turn([x * U, -z * U], Lo.th); return [Lo.ox + q[0], Lo.oy + q[1]]; };   // 장면(m) → 화면(px)
   const B = (u, z) => F(u * c + z * sn, P - u * sn + z * c);                                               // 판 좌표 → 화면
 
-  if (LIVE) {   // 폰: 시소 그림 없이 판 자리에 아랫장 문장만 (판처럼 기울어짐)
+  if (SOLO) {   // 폰 혼자: 책 한 장 — 위(윗장) · 아래(아랫장) 두 색, 문장이 각자 넘어감
+    const cTop = CFG.palTop[st.hits[1] % 4], cBot = CFG.palBot[st.hits[0] % 4], H1 = Math.round(ch * 0.42);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = cTop; ctx.fillRect(0, 0, cw, H1); ctx.fillStyle = cBot; ctx.fillRect(0, H1, cw, ch - H1);
+    document.documentElement.style.setProperty('--bg', cBot);
+    const fam = getComputedStyle(document.body).getPropertyValue('--font'), m = Math.round(cw * 0.06);
+    const both = (ko, en, fs, maxW, draw) => {   // 한국어 ↔ 영어 크로스페이드, 같은 크기, 길면 고르게 줄바꿈
+      for (const [t, f, a] of [[ko, `700 ${fs}px ${fam}`, 1 - ease], [en, `${CFG.enWeight} ${fs}px ${CFG.enFont}`, ease]]) {
+        if (a <= 0) continue; ctx.globalAlpha = a; ctx.font = f; draw(wrapBal(t, maxW));
+      }
+      ctx.globalAlpha = 1;
+    };
+    ctx.fillStyle = text;
+    // 윗장: 왼쪽 위, 크게 (책 윗장처럼)
+    const fsT = Math.round(cw * 0.085);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    both(topLine, topEn, fsT, cw - 2 * m, (ls) => ls.forEach((t, k) => ctx.fillText(t, m, 64 + k * fsT * 1.15)));
+    // 아랫장: 아래 칸 가운데, 판처럼 기울어짐 (최대 두 줄)
+    const a0 = B(-L, 0), a1 = B(L, 0), ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
+    const fsB = Math.round(cw * 0.07), cy = H1 + (ch - H1 - 84) / 2;
+    ctx.save(); ctx.translate(cw / 2, cy); ctx.rotate(ang); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    both(botLine, botEn, fsB, cw * 0.78, (ls) => ls.forEach((t, k) => ctx.fillText(t, 0, (k - (ls.length - 1) / 2) * fsB * 1.2)));
+    ctx.restore();
+    return Lo;
+  }
+  if (LIVE) {   // 폰 (데스크톱과 연결): 시소 그림 없이 판 자리에 아랫장 문장만 (판처럼 기울어짐)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = bg; ctx.fillRect(0, 0, cw, ch);
     const a0 = B(-L, TH / 2), a1 = B(L, TH / 2); let ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
     if (Math.cos(Lo.th) < 0) ang += Math.PI;   // 뒤집을지는 수평 자세 기준으로 한 번만 정함 (기울다가 갑자기 거꾸로 뒤집히지 않게)
