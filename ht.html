@@ -55,6 +55,9 @@ const CFG = {
   // 책처럼 문장이 바뀜: 윗장(어떻게) = 오른쪽 끝이 닿을 때마다 다음, 아랫장(무엇을) = 왼쪽 끝이 닿을 때마다 다음 (착지 횟수로만 정해져 폰·데스크톱이 같음)
   tops: ["권투 선수처럼 외치며:", "체스 선수처럼 속삭이듯:", "쥐와 곰이 춤추듯:", "솔직하게 말하면:", "안다고 믿으며:", "모른다고 인정하고:", "모르는 채로:", "할 수 있으니:", "할 수 없더라도:", "할 수 없음을 받아들이고:", "얼굴을 마주하고:", "마음을 쓰면서:", "속마음을 숨기지 않고:", "좋아하는 마음으로:", "헤매면서:", "이제 알았으니:", "작은 길을 따라:", "세상을 함께 알아가려는 친구들과:"],
   bots: ["생각이 살아가는 길을 따라가라", "동시대에서 한 발 비켜서라", "모른다는 것을 기억하라", "멈춰도 좋다", "마음을 숨기지 마라", "솔직하게 말하라", "얼굴을 보고 이야기하자고 고집하라", "붐비는 길을 피해 작은 길로 다녀라", "윗장을 한 번 더 넘겨라", "나만의 놀이판을 만들어라", "끝나지 않는 게임을 하라", "갖지 않은 것을, 원하지 않는 사람에게 주어라", "소리 내어 읽어라", "마음 쓰는 사람에게만 마음을 써라", "‘안다’와 ‘모른다’ 너머로 가라", "소리치는 대신 속삭여라", "경쟁 대신 우정을", "효율보다 감응을 택하라", "이기는 대신 헤매라", "이 짝을 한동안 그대로 두어라", "가르치는 대신 배워라", "체스의 수 대신 춤의 스텝을", "이 책을 다른 사람에게 건네라", "계속 게임을 하라"],
+  // 배경색도 책처럼: 데스크톱(윗장·시소) = 차가운 4색, 폰(아랫장) = 따뜻한 4색 → 둘이 같은 색일 일이 없음. 각자 자기 문장이 넘어갈 때 다음 색
+  palTop: ['#98fb9e', '#c9a7ff', '#84ece2', '#8ebafa'],
+  palBot: ['#eef57c', '#ffa3d6', '#b9ae8b', '#ff9a78'],
   ink: '#1d1d1b',          // 글자·그래픽은 검정 하나 (책과 같은 먹색). 색은 배경만 바뀜
   // 기울기 → 시소
   sens: 0.09,               // 시작 자세에서 이만큼(sin) 기울이면 최대로 당김 (~5°)
@@ -248,11 +251,11 @@ const tiltOf = (o, b) => [Math.sin(wrap(o.gamma - b.gamma) * Math.PI / 180), Mat
    1) 작은 마스크 캔버스에 세 층을 R(그림자) G(받침) B(판+손잡이) 채널로 그림 (그림자는 흐리게)
    2) 45° 격자 칸마다 세 층의 농도를 읽어 점 반지름 ∝ √농도 로 찍음. 진한 곳은 점이 서로 붙어 덩어리처럼 (책의 AM 망점) */
 const mk = document.createElement('canvas'), mx = mk.getContext('2d', { willReadFrequently: true });
-const HT = { scale: 0.5, pitch: 0.03, shadow: 0.6, contact: 0.85, base: 0.8, plank: 0.86, rmax: 0.62 };   // pitch = 1 m 의 비율 (판 길이 ≈ 85칸, 책과 비슷한 굵기) · rmax: 진한 곳에서 점이 살짝 붙고 사이 구멍은 남게
+const HT = { scale: 0.75, pitch: 0.02, shadow: 0.6, contact: 0.85, base: 0.8, plank: 0.86, rmax: 0.62 };   // pitch = 1 m 의 비율 (판 길이 ≈ 85칸, 책과 비슷한 굵기) · rmax: 진한 곳에서 점이 살짝 붙고 사이 구멍은 남게
 let shownN = -1;
 function draw(now) {
   const n = st.hits[0] + st.hits[1], pal = CFG.palette, N = pal.length;
-  const bg = pal[(CFG.start.bg + n * CFG.jump) % N], plank = CFG.ink, base = CFG.ink, shadowC = CFG.ink, text = CFG.ink;   // 닿을 때마다 배경만 다음 색
+  const bg = LIVE ? CFG.palBot[st.hits[0] % 4] : CFG.palTop[st.hits[1] % 4], plank = CFG.ink, base = CFG.ink, shadowC = CFG.ink, text = CFG.ink;   // 닿을 때마다 배경만 다음 색
   const topLine = CFG.tops[st.hits[1] % CFG.tops.length], botLine = CFG.bots[st.hits[0] % CFG.bots.length];
   if (n !== shownN) {
     shownN = n;
@@ -290,13 +293,14 @@ function draw(now) {
   poly([F(-half, 0.035), F(half, 0.035), F(half, -0.035), F(-half, -0.035)], `rgb(${ch8(HT.shadow)},0,0)`);
   mx.filter = `blur(${Math.max(1, U * 0.035 * S)}px)`;
   poly([F(-FW * 1.25, 0.03), F(FW * 1.25, 0.03), F(FW * 1.25, -0.03), F(-FW * 1.25, -0.03)], `rgb(${ch8(HT.contact - HT.shadow)},0,0)`);
-  mx.filter = 'none';
+  mx.filter = `blur(${Math.max(0.5, U * HT.pitch * 0.45 * S)}px)`;   // 판·받침 가장자리를 살짝 흐려서 끝 점이 작아지게 (계단처럼 투박한 가장자리 방지)
   // 받침: 삼각형
   poly([F(-FW, 0), F(0, P), F(FW, 0)], `rgb(0,${ch8(HT.base)},0)`);
   // 판 + 손잡이 두 개
   const pc = `rgb(0,0,${ch8(HT.plank)})`;
   poly([B(-L, 0), B(L, 0), B(L, TH), B(-L, TH)], pc);
   for (const e of [-1, 1]) { const u = e * L * POST_U; poly([B(u - POST_W, TH * 0.5), B(u + POST_W, TH * 0.5), B(u + POST_W, TH + POST_H), B(u - POST_W, TH + POST_H)], pc); }
+  mx.filter = 'none';
   const px = mx.getImageData(0, 0, mw, mh).data;
 
   // 2) 망점
