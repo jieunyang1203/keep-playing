@@ -198,6 +198,8 @@ function layout(cap) {   // 회전 각 · 1 m 픽셀 · 원점 (화면 좌표 = 
    s: −1…+1, +1 = 왼쪽(−x) 끝이 땅에 닿음. 기울어진 쪽으로 당겨져 떨어지고, 끝에서 짧게 튕김.
    끝이 제법 빠르게 닿으면 '착지' — 요소 하나의 색이 바뀌고 소리. 안 기울이면 한쪽에 내려앉은 채 멈춤. */
 const st = { s: 1, v: 0, hits: [0, 0], k: [0, 0], armed: [true, true] };   // hits[0] 왼쪽, [1] 오른쪽 · k 착지 세기 0…1
+const OFF = [0, 1].map(() => Math.floor(Math.random() * 1e4));   // 열 때마다 첫 화면(문장·배경색) 랜덤 — 기기마다 따로
+const H0 = () => st.hits[0] + OFF[0], H1x = () => st.hits[1] + OFF[1];
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 function step(dt, input, now) {
   const g = Math.abs(input) < CFG.dead ? 0 : input;
@@ -286,8 +288,8 @@ function draw(now) {
   enMix += Math.sign(wantEn - enMix) * Math.min(Math.abs(wantEn - enMix), fdt / CFG.fade);   // 0 = 한국어, 1 = 영어
   const ease = enMix * enMix * (3 - 2 * enMix);
   const n = st.hits[0] + st.hits[1], pal = CFG.palette, N = pal.length;
-  const bg = LIVE ? CFG.palBot[st.hits[0] % 4] : CFG.palTop[st.hits[1] % 4], plank = CFG.ink, base = CFG.ink, shadowC = CFG.ink, text = CFG.ink;   // 닿을 때마다 배경만 다음 색
-  const ti = st.hits[1] % CFG.tops.length, bi = st.hits[0] % CFG.bots.length;
+  const bg = LIVE ? CFG.palBot[H0() % 4] : CFG.palTop[H1x() % 4], plank = CFG.ink, base = CFG.ink, shadowC = CFG.ink, text = CFG.ink;   // 닿을 때마다 배경만 다음 색
+  const ti = H1x() % CFG.tops.length, bi = H0() % CFG.bots.length;
   const topLine = CFG.tops[ti], botLine = CFG.bots[bi], topEn = CFG.enTops[ti], botEn = CFG.enBots[bi];
   if (n !== shownN) {
     shownN = n;
@@ -300,7 +302,7 @@ function draw(now) {
   const B = (u, z) => F(u * c + z * sn, P - u * sn + z * c);                                               // 판 좌표 → 화면
 
   if (SOLO) {   // 폰 혼자: 책 한 장 — 위(윗장) · 아래(아랫장) 두 색, 문장이 각자 넘어감
-    const cTop = CFG.palTop[st.hits[1] % 4], cBot = CFG.palBot[st.hits[0] % 4], H1 = Math.round(ch * 0.42);
+    const cTop = CFG.palTop[H1x() % 4], cBot = CFG.palBot[H0() % 4], H1 = Math.round(ch * 0.42);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = cTop; ctx.fillRect(0, 0, cw, H1); ctx.fillStyle = cBot; ctx.fillRect(0, H1, cw, ch - H1);
     document.documentElement.style.setProperty('--bg', cBot);
