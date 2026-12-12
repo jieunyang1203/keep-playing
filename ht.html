@@ -107,6 +107,7 @@ function resize() {
   canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
 }
 addEventListener('resize', resize);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(canvas);   // 12-12: 인앱 브라우저는 처음 열 때 주소창·툴바가 자리 잡으며 높이(dvh)가 바뀌는데 resize 이벤트가 안 옴 → 글자가 늘어나 보이던 것
 
 /* ───────── 색 ─────────
    총 착지 횟수 n 만으로 정해짐 → 폰과 데스크톱이 같은 n 이면 같은 색. 어느 끝이든 닿을 때마다 CFG.steps 를 번갈아
