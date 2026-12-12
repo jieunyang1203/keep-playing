@@ -105,7 +105,7 @@ const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
 let cw = 0, ch = 0, dpr = 1;
 function resize() {
   const r = canvas.getBoundingClientRect();
-  dpr = Math.min(3, window.devicePixelRatio || 1);
+  dpr = Math.min(EMBED === 'desk' ? 1 : EMBED === 'phone' ? 1.5 : 3, window.devicePixelRatio || 1);   // 12-12 목업 안에선 ⅓ 크기로 줄여 보이니 픽셀을 덜 그림 (노트북 화면 망점이 매 프레임 최대 9배 일이었음)
   cw = r.width; ch = r.height;
   canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
 }
@@ -506,8 +506,10 @@ function applyRemote() {
 
 /* ───────── 루프 ───────── */
 let last = performance.now(), Lo = null;
+let embedTick = 0;
 function frame(now) {
-  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  if (EMBED && (embedTick++ & 1)) { requestAnimationFrame(frame); return; }   // 12-12 목업: 두 쪽이 한 화면에 같이 돌아서 30fps 로 (작게 보이니 충분)
+  const dt = Math.min(EMBED ? 0.05 : 0.033, (now - last) / 1000); last = now;
   if (!cw) resize();
   if (params.has('demo')) { step(dt, Math.sin(now / 900) > 0 ? 1 : -1, now); }
   else if (!LIVE) {   // mirror: 폰이 보내는 동안만 움직이고, 아니면 그 자리에 멈춰 있음
