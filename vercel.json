@@ -1,3 +1,7 @@
 {
-  "routes": [{ "src": "/", "dest": "/ht.html" }]
+  "routes": [
+    { "src": "/", "dest": "/ht.html" },
+    { "src": "/[rR]/(webfonts|fonts)/(.*)", "dest": "/$1/$2" },
+    { "src": "/[rR]/[a-zA-Z0-9]+/?", "dest": "/ht.html" }
+  ]
 }

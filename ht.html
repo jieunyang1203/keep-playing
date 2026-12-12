@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>keep playing · 망점</title>
+<title>How to Behave Better</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400&display=swap">
 <style>
   /* 영문 PP Radio Grotesk — 무료 개인용 라이선스는 공개 웹사이트 사용·파일 공개 업로드를 금지(EULA 2.1, 2.6)해서
@@ -60,6 +60,7 @@ const CFG = {
   tops: ["권투 선수처럼 외치며:", "체스 선수처럼 속삭이듯:", "쥐와 곰이 춤추듯:", "솔직하게 말하면:", "안다고 믿으며:", "모른다고 인정하고:", "모르는 채로:", "할 수 있으니:", "할 수 없더라도:", "할 수 없음을 받아들이고:", "얼굴을 마주하고:", "마음을 쓰면서:", "속마음을 숨기지 않고:", "좋아하는 마음으로:", "헤매면서:", "이제 알았으니:", "작은 길을 따라:", "세상을 함께 알아가려는 친구들과:"],
   bots: ["생각이 살아가는 길을 따라가라", "동시대에서 한 발 비켜서라", "모른다는 것을 기억하라", "멈춰도 좋다", "마음을 숨기지 마라", "솔직하게 말하라", "얼굴을 보고 이야기하자고 고집하라", "붐비는 길을 피해 작은 길로 다녀라", "윗장을 한 번 더 넘겨라", "나만의 놀이판을 만들어라", "끝나지 않는 게임을 하라", "갖지 않은 것을, 원하지 않는 사람에게 주어라", "소리 내어 읽어라", "마음 쓰는 사람에게만 마음을 써라", "‘안다’와 ‘모른다’ 너머로 가라", "소리치는 대신 속삭여라", "경쟁 대신 우정을", "효율보다 감응을 택하라", "이기는 대신 헤매라", "이 짝을 한동안 그대로 두어라", "가르치는 대신 배워라", "체스의 수 대신 춤의 스텝을", "이 책을 다른 사람에게 건네라", "계속 게임을 하라"],
   // 배경색도 책처럼: 데스크톱(윗장·시소) = 차가운 4색, 폰(아랫장) = 따뜻한 4색 → 둘이 같은 색일 일이 없음. 각자 자기 문장이 넘어갈 때 다음 색
+  soloMsg: '데스크톱에서 열어 주세요',   // 12-12: 책 QR 로 폰만 열었을 때 나오는 문구
   palTop: ['#98fb9e', '#c9a7ff', '#84ece2', '#8ebafa'],
   palBot: ['#eef57c', '#ffa3d6', '#b9ae8b', '#ff9a78'],
   // 멈추면 원문: 시소가 still 초 동안 가만히 있으면 같은 자리의 문장이 영어 원문(Huberman)으로 천천히 바뀌고, 다시 움직이면 한국어로
@@ -86,11 +87,13 @@ const CFG = {
 const L = 1.8, P = 0.55, A = Math.asin(P / L), W_ = 0.26, TH = 0.14;   // 정면이라 판 두께를 조금 두껍게 (책 시소 비율)   // 판 반 길이 · 받침 높이 · 최대 기울기 · 판 반 폭 · 두께 (m)
 const FW = 0.36, FD = 0.32, POST_H = 0.42, POST_U = 0.84, POST_W = 0.055;   // 받침 반 폭 · 반 깊이 · 손잡이 높이 · 위치(판 반 길이 비율) · 반 굵기                                              // 받침 반 폭 · 반 깊이
 const params = new URLSearchParams(location.search);
+// 12-12: Vercel 에선 연결 주소를 /R/방번호 로 (대문자만 → QR 영숫자 모드 → 덜 자잘함). ?r= 도 그대로 받음
+const R_ID = ((params.get('r') || (location.pathname.match(/\/r\/([a-z0-9]+)\/?$/i) || [])[1] || '') + '').toLowerCase() || null;
 const mobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
-const LIVE = params.has('live') || params.has('room') || params.has('r') || mobile;
+const LIVE = params.has('live') || params.has('room') || !!R_ID || mobile;
 document.body.classList.toggle('live', LIVE);
 // 폰 혼자 (책 카드 QR 로 바로 들어옴, 연결 번호 없음): 책 한 장처럼 — 위 윗장 문장 고정, 아래 아랫장 문장이 판처럼 기울어짐, 위아래 배경 두 색
-const SOLO = LIVE && !(params.get('r') || params.get('room'));
+const SOLO = LIVE && !(R_ID || params.get('room'));
 document.body.classList.toggle('solo', SOLO);
 document.documentElement.style.setProperty('--side', `max(12px, 2.2vw, ${(+(params.get('side') ?? 0.1)) * 100}vw)`);
 
@@ -177,7 +180,7 @@ function captionLayout() {
 }
 
 function layout(cap) {   // 회전 각 · 1 m 픽셀 · 원점 (화면 좌표 = 원점 + U × turn(장면 좌표))
-  const th = ch > cw && !SOLO ? Math.PI / 2 + CFG.lean * Math.PI / 180 : 0;   // 폰 혼자일 땐 판을 가로로 (좌우로 기울이면 움직임)   // 정면 판은 가로라 세로 화면에선 90° + lean
+  const th = ch > cw ? Math.PI / 2 + CFG.lean * Math.PI / 180 : 0;   // 12-12: 폰 혼자일 때도 연결된 폰과 같은 화면   // 정면 판은 가로라 세로 화면에선 90° + lean
   const all = box(allPts.map((q) => turn(q, th))), lv = box(levelPts.map((q) => turn(q, th)));
   // 가운데 = 수평일 때 상자의 중심. 크기 = 그 중심에서 양쪽 끝까지 기울였을 때 가장 먼 곳까지가 남은 영역 안에 들도록
   const top = cap ? cap.bottom + ch * 0.05 : 56, bottom = LIVE ? 84 : (cap ? cap.mv : ch * 0.03);   // 폰: 위 다이내믹 아일랜드 · 아래 'tap to play' 자리
@@ -301,32 +304,7 @@ function draw(now) {
   const F = (x, z) => { const q = turn([x * U, -z * U], Lo.th); return [Lo.ox + q[0], Lo.oy + q[1]]; };   // 장면(m) → 화면(px)
   const B = (u, z) => F(u * c + z * sn, P - u * sn + z * c);                                               // 판 좌표 → 화면
 
-  if (SOLO) {   // 폰 혼자: 책 한 장 — 위(윗장) · 아래(아랫장) 두 색, 문장이 각자 넘어감
-    const cTop = CFG.palTop[H1x() % 4], cBot = CFG.palBot[H0() % 4], H1 = Math.round(ch * 0.42);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = cTop; ctx.fillRect(0, 0, cw, H1); ctx.fillStyle = cBot; ctx.fillRect(0, H1, cw, ch - H1);
-    document.documentElement.style.setProperty('--bg', cBot);
-    const fam = getComputedStyle(document.body).getPropertyValue('--font'), m = Math.round(cw * 0.06);
-    const both = (ko, en, fs, maxW, draw) => {   // 한국어 ↔ 영어 크로스페이드, 같은 크기, 길면 고르게 줄바꿈
-      for (const [t, f, a] of [[ko, `700 ${fs}px ${fam}`, 1 - ease], [en, `${CFG.enWeight} ${fs}px ${CFG.enFont}`, ease]]) {
-        if (a <= 0) continue; ctx.globalAlpha = a; ctx.font = f; draw(wrapBal(t, maxW));
-      }
-      ctx.globalAlpha = 1;
-    };
-    ctx.fillStyle = text;
-    // 윗장: 왼쪽 위, 크게 (책 윗장처럼)
-    const fsT = Math.round(cw * 0.085);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    both(topLine, topEn, fsT, cw - 2 * m, (ls) => ls.forEach((t, k) => ctx.fillText(t, m, 64 + k * fsT * 1.15)));
-    // 아랫장: 아래 칸 가운데, 판처럼 기울어짐 (최대 두 줄)
-    const a0 = B(-L, 0), a1 = B(L, 0), ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
-    const fsB = Math.round(cw * 0.07), cy = H1 + (ch - H1 - 84) / 2;
-    ctx.save(); ctx.translate(cw / 2, cy); ctx.rotate(ang); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    both(botLine, botEn, fsB, cw * 0.78, (ls) => ls.forEach((t, k) => ctx.fillText(t, 0, (k - (ls.length - 1) / 2) * fsB * 1.2)));
-    ctx.restore();
-    return Lo;
-  }
-  if (LIVE) {   // 폰 (데스크톱과 연결): 시소 그림 없이 판 자리에 아랫장 문장만 (판처럼 기울어짐)
+  if (LIVE) {   // 폰: 시소 그림 없이 판 자리에 문장 하나만 (판처럼 기울어짐). 연결됨 = 아랫장 문장 / 책 QR 로 혼자 열림(SOLO) = 데스크톱 안내
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = bg; ctx.fillRect(0, 0, cw, ch);
     const a0 = B(-L, TH / 2), a1 = B(L, TH / 2); let ang = Math.atan2(a1[1] - a0[1], a1[0] - a0[0]);
     if (Math.cos(Lo.th) < 0) ang += Math.PI;   // 뒤집을지는 수평 자세 기준으로 한 번만 정함 (기울다가 갑자기 거꾸로 뒤집히지 않게)
@@ -334,11 +312,11 @@ function draw(now) {
     ctx.font = `700 100px ${fam}`;
     const dev = Math.abs(Math.PI / 2 - Math.abs(Lo.th)) + A, len = Math.min((ch - 140) * 0.92, cw * 0.9 / Math.max(0.2, Math.sin(dev)));
     const fit = (list) => 100 * len / Math.max(...list.map((t) => ctx.measureText(t).width));   // 언어마다 한 크기: 가장 긴 문장이 가장 많이 기울어도 화면 안에
-    const fsKo = fit(CFG.bots);
+    const line = SOLO ? CFG.soloMsg : botLine, fsKo = fit(CFG.bots);   // 혼자일 때도 연결된 폰과 같은 글자 크기
     ctx.save(); ctx.translate(mid[0], mid[1]); ctx.rotate(ang);
     ctx.fillStyle = text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    if (ease < 1) { ctx.globalAlpha = 1 - ease; ctx.font = `700 ${fsKo}px ${fam}`; ctx.fillText(botLine, 0, 0); }
-    if (ease > 0) { ctx.globalAlpha = ease; ctx.font = `${CFG.enWeight} ${fsKo}px ${CFG.enFont}`;
+    if (ease < 1) { ctx.globalAlpha = 1 - ease; ctx.font = `700 ${fsKo}px ${fam}`; ctx.fillText(line, 0, 0); }
+    if (ease > 0 && !SOLO) { ctx.globalAlpha = ease; ctx.font = `${CFG.enWeight} ${fsKo}px ${CFG.enFont}`;
       const ls = wrapBal(botEn, len), lh = fsKo * 1.12; ls.forEach((t, k) => ctx.fillText(t, 0, (k - (ls.length - 1) / 2) * lh)); }
     ctx.restore();
     return Lo;
@@ -402,7 +380,7 @@ function draw(now) {
 
 /* ───────── QR — 점 모듈 + 둥근 사각 파인더. 주소를 짧게(?r=4글자) 해서 칸 수를 29×29 로 (currentColor 라 CSS --qr 로 색이 바뀜) ───────── */
 function qrSvg(text) {   // 책 카드와 같은 모양: 네모 모듈 그대로 (점·둥근 모서리 없음)
-  const q = qrcode(0, 'L'); q.addData(text); q.make();
+  const q = qrcode(0, 'L'); q.addData(text, /^[0-9A-Z $%*+\-.\/:]+$/.test(text) ? 'Alphanumeric' : 'Byte'); q.make();   // 대문자 주소는 영숫자 모드
   const n = q.getModuleCount(); let d = '';
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
   return `<svg viewBox="0 0 ${n} ${n}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges" fill="currentColor"><path d="${d}"/></svg>`;
@@ -441,7 +419,7 @@ addEventListener('touchend', unlockAudio);
    폰(live + room): 매 프레임 상태를 두 길로 동시에 보냄 — 데스크톱은 먼저 도착한 것(번호가 더 큰 것)만 씀.
      ① PeerJS: 폰↔데스크톱 직접 (빠름). 네트워크에 따라 직접 연결이 막힐 때가 있음
      ② 공개 MQTT 브로커(EMQX)를 거쳐 전달: 조금 느리지만 거의 어디서나 됨 (10-25 실제 폰에서 ① 이 안 붙어서 추가) */
-const ROOM = params.get('r') ? 'keepplaying-' + params.get('r') : params.get('room');   // QR 주소엔 짧은 r 만
+const ROOM = R_ID ? 'keepplaying-' + R_ID : params.get('room');   // QR 주소엔 짧은 r 만
 const BROKER = 'wss://broker.emqx.io:8084/mqtt', TOPIC = (id) => 'keepplaying/v1/' + id;
 let conn = null, mq = null, remote = null, remoteAt = -1e9, seq = 0, lastSeq = -1;
 function receive(m) {
@@ -451,7 +429,7 @@ function receive(m) {
 }
 function hostRoom() {
   const r = Math.random().toString(36).slice(2, 6), id = 'keepplaying-' + r;
-  const url = location.origin + location.pathname + '?r=' + r;
+  const url = /\.vercel\.app$/.test(location.hostname) ? (location.origin + '/R/' + r).toUpperCase() : location.origin + location.pathname + '?r=' + r;   // Vercel: 대문자 짧은 주소
   if (typeof qrcode !== 'undefined') document.getElementById('qr').innerHTML = qrSvg(url);
   document.getElementById('qr').dataset.url = url;
   document.body.classList.add('has-room');
