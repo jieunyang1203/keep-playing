@@ -405,9 +405,10 @@ async function begin() {
   base = null;
   document.body.classList.remove('waiting');
 }
-if (LIVE) {
-  document.body.classList.add('waiting');
-  document.getElementById('start').addEventListener('click', begin);
+if (LIVE) {   // 12-12: '눌러서 시작' 화면 없이 바로 시작. 아이폰은 기울기 허락에 손가락 한 번이 꼭 필요해서 → 화면 아무 데나 처음 닿을 때 조용히 허락 요청
+  const needsTap = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+  if (needsTap) { const once = () => { removeEventListener('touchend', once); removeEventListener('click', once); begin(); }; addEventListener('touchend', once); addEventListener('click', once); }
+  else begin();
   canvas.addEventListener('dblclick', () => { base = null; });   // 두 번 탭: 지금 자세를 다시 0 으로
 }
 
