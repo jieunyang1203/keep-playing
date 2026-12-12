@@ -36,6 +36,7 @@
   .qr { position: fixed; right: var(--side, max(12px, 2.2vw)); top: var(--vpad, max(12px, 2.2vw)); width: 132px; height: 132px;   /* 오른쪽 위, 윗장 문장과 같은 여백 */ display: none; color: var(--qr); }
   .qr svg { display: block; width: 100%; height: 100%; }
   body.has-room:not(.live):not(.paired) .qr { display: block; }
+  body.embed .qr { display: block; }
 </style>
 </head>
 <body>
@@ -90,11 +91,13 @@ const FW = 0.36, FD = 0.32, POST_H = 0.42, POST_U = 0.84, POST_W = 0.055;   // �
 const params = new URLSearchParams(location.search);
 // 12-12: Vercel 에선 연결 주소를 /R/방번호 로 (대문자만 → QR 영숫자 모드 → 덜 자잘함). ?r= 도 그대로 받음
 const R_ID = ((params.get('r') || (location.pathname.match(/\/r\/([a-z0-9]+)\/?$/i) || [])[1] || '') + '').toLowerCase() || null;
+// 12-12 포트폴리오 목업용: ?embed=phone (기울기를 부모 창이 보냄) · ?embed=desk (폰 상태를 부모 창이 전해 줌). 네트워크·소리·진동·시작 화면 없음
+const EMBED = params.get('embed');
 const mobile = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
-const LIVE = params.has('live') || params.has('room') || !!R_ID || mobile;
+const LIVE = EMBED ? EMBED === 'phone' : params.has('live') || params.has('room') || !!R_ID || mobile;
 document.body.classList.toggle('live', LIVE);
 // 폰 혼자 (책 카드 QR 로 바로 들어옴, 연결 번호 없음): 책 한 장처럼 — 위 윗장 문장 고정, 아래 아랫장 문장이 판처럼 기울어짐, 위아래 배경 두 색
-const SOLO = LIVE && !(R_ID || params.get('room'));
+const SOLO = LIVE && !EMBED && !(R_ID || params.get('room'));
 document.body.classList.toggle('solo', SOLO);
 document.documentElement.style.setProperty('--side', `max(12px, 2.2vw, ${(+(params.get('side') ?? 0.1)) * 100}vw)`);
 
@@ -221,7 +224,7 @@ function step(dt, input, now) {
         const k = clamp01((imp - 0.9) / 7.5);   // 끝까지 확 기울이면 ~0.9, 살살이면 ~0.4
         st.armed[i] = false; st.hits[i]++; st.k[i] = k;
         sound(i, k, colorsAt(st.hits[0] + st.hits[1]).changed);
-        if (LIVE && navigator.vibrate) navigator.vibrate(Math.round(8 + 22 * k));
+        if (LIVE && !EMBED && navigator.vibrate) navigator.vibrate(Math.round(8 + 22 * k));
       }
       st.v = imp > 0.9 ? -st.v * CFG.restitution : 0;
     }
@@ -243,7 +246,7 @@ function unlockAudio() {
   } catch (_) { ac = null; }
 }
 function sound(i, k, ci) {
-  if (!ac) return;
+  if (!ac || EMBED) return;
   if (ac.state !== 'running') { ac.resume(); return; }   // iOS 는 전화·잠금 뒤 'interrupted' 가 됨
   const t = ac.currentTime, out = ac.createGain(), pan = ac.createStereoPanner ? ac.createStereoPanner() : null;
   out.gain.value = CFG.volume;
@@ -411,7 +414,7 @@ async function begin() {
   base = null;
   document.body.classList.remove('waiting');
 }
-if (LIVE && !SOLO) {   // 데스크톱과 연결된 폰: 첫 화면 '눌러서 시작'(문장과 같은 서체·크기) → 누르면 기울기 허락 받고 시작
+if (LIVE && !SOLO && !EMBED) {   // 데스크톱과 연결된 폰: 첫 화면 '눌러서 시작'(문장과 같은 서체·크기) → 누르면 기울기 허락 받고 시작
   document.body.classList.add('waiting');
   document.getElementById('start').addEventListener('click', begin);
 }
@@ -436,6 +439,10 @@ function receive(m) {
   lastSeq = m.n; remote = m; remoteAt = performance.now();
 }
 function hostRoom() {
+  if (EMBED) {   // 목업: 연결 없이 QR 만 (책 QR 과 같은 주소)
+    if (typeof qrcode !== 'undefined') document.getElementById('qr').innerHTML = qrSvg('HTTPS://HTB-DUSKY.VERCEL.APP');
+    document.body.classList.add('has-room', 'embed'); return;
+  }
   const r = Math.random().toString(36).slice(2, 6), id = 'keepplaying-' + r;
   const url = /\.vercel\.app$/.test(location.hostname) ? (location.origin + '/R/' + r).toUpperCase() : location.origin + location.pathname + '?r=' + r;   // Vercel: 대문자 짧은 주소
   if (typeof qrcode !== 'undefined') document.getElementById('qr').innerHTML = qrSvg(url);
@@ -475,7 +482,12 @@ if (!LIVE) hostRoom();
 
 /** 폰 → 데스크톱 한 프레임 상태. MQTT 는 1초에 30번만 (공개 브로커라 너무 잦으면 막힐 수 있음) */
 let mqAt = 0;
+let EMBED_TILT = 0;
+addEventListener('message', (e) => { const d = e.data || {};
+  if (EMBED === 'phone' && typeof d.tilt === 'number') EMBED_TILT = Math.max(-1, Math.min(1, d.tilt));
+  if (EMBED === 'desk' && d.kp) receive(d.kp); });
 function sendState(now) {
+  if (EMBED === 'phone' && parent !== window) parent.postMessage({ kp: { n: ++seq, s: +st.s.toFixed(4), h: st.hits, k: st.k.map((k) => +k.toFixed(3)) } }, '*');
   if (!ROOM) return;
   const m = { n: ++seq, s: +st.s.toFixed(4), h: st.hits, k: st.k.map((k) => +k.toFixed(3)) };
   if (conn && conn.open) conn.send(m);
@@ -509,6 +521,7 @@ function frame(now) {
       const t = tiltOf(ori, base), dx = Math.sign(d[0] || 1) * Math.max(Math.abs(d[0]), CFG.sideways);
       input = (t[0] * dx + t[1] * d[1]) / CFG.sens;
     }
+    if (EMBED === 'phone') input = EMBED_TILT;   // 목업: 부모 창이 폰 그림을 기울인 만큼
     step(dt, Math.max(-1, Math.min(1, input)), now);
     sendState(now);
   }
