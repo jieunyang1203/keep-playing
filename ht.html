@@ -410,9 +410,11 @@ async function begin() {
   base = null;
   document.body.classList.remove('waiting');
 }
-if (LIVE) {   // 첫 화면 '눌러서 시작'(캔버스에 문장과 같은 서체·크기로) → 누르면 기울기 허락 받고 시작
+if (LIVE && !SOLO) {   // 데스크톱과 연결된 폰: 첫 화면 '눌러서 시작'(문장과 같은 서체·크기) → 누르면 기울기 허락 받고 시작
   document.body.classList.add('waiting');
   document.getElementById('start').addEventListener('click', begin);
+}
+if (LIVE) {   // 12-12: 폰 혼자(책 QR)는 시작 화면·기울기 없이 문구만 쉬는 각도로 고정, 배경색만 열 때마다 랜덤
   canvas.addEventListener('dblclick', () => { base = null; });   // 두 번 탭: 지금 자세를 다시 0 으로
 }
 
