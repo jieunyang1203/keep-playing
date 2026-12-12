@@ -28,6 +28,7 @@
   .start { position: fixed; inset: 0; display: none; place-items: end center; padding-bottom: calc(36px + env(safe-area-inset-bottom));
            font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); background: transparent; border: 0; font-family: var(--font); }
   body.live.waiting .start { display: grid; }
+  body.live .start span { visibility: hidden; }   /* 12-12: 글자는 캔버스에 문장과 같은 서체·크기로 그림, 버튼은 누르는 자리만 */
   .start small { display: none; font-size: 15px; font-weight: 700; margin-top: 6px; opacity: .55; }
   body.solo .start small { display: block; }
 
@@ -313,6 +314,10 @@ function draw(now) {
     const dev = Math.abs(Math.PI / 2 - Math.abs(Lo.th)) + A, len = Math.min((ch - 140) * 0.92, cw * 0.9 / Math.max(0.2, Math.sin(dev)));
     const fit = (list) => 100 * len / Math.max(...list.map((t) => ctx.measureText(t).width));   // 언어마다 한 크기: 가장 긴 문장이 가장 많이 기울어도 화면 안에
     const line = SOLO ? CFG.soloMsg : botLine, fsKo = fit(CFG.bots);   // 혼자일 때도 연결된 폰과 같은 글자 크기
+    if (document.body.classList.contains('waiting')) {   // 첫 화면: 가운데에 가로로 '눌러서 시작'
+      ctx.fillStyle = text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `700 ${fsKo}px ${fam}`; ctx.fillText('눌러서 시작', cw / 2, ch / 2);
+      return Lo;
+    }
     ctx.save(); ctx.translate(mid[0], mid[1]); ctx.rotate(ang);
     ctx.fillStyle = text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (ease < 1) { ctx.globalAlpha = 1 - ease; ctx.font = `700 ${fsKo}px ${fam}`; ctx.fillText(line, 0, 0); }
@@ -405,10 +410,9 @@ async function begin() {
   base = null;
   document.body.classList.remove('waiting');
 }
-if (LIVE) {   // 12-12: '눌러서 시작' 화면 없이 바로 시작. 아이폰은 기울기 허락에 손가락 한 번이 꼭 필요해서 → 화면 아무 데나 처음 닿을 때 조용히 허락 요청
-  const needsTap = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
-  if (needsTap) { const once = () => { removeEventListener('touchend', once); removeEventListener('click', once); begin(); }; addEventListener('touchend', once); addEventListener('click', once); }
-  else begin();
+if (LIVE) {   // 첫 화면 '눌러서 시작'(캔버스에 문장과 같은 서체·크기로) → 누르면 기울기 허락 받고 시작
+  document.body.classList.add('waiting');
+  document.getElementById('start').addEventListener('click', begin);
   canvas.addEventListener('dblclick', () => { base = null; });   // 두 번 탭: 지금 자세를 다시 0 으로
 }
 
