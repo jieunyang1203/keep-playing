@@ -46,6 +46,7 @@
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 /* ───────── 설정 ───────── */
 const CFG = {
@@ -86,8 +87,8 @@ const CFG = {
   volume: 0.8,
 };
 
-const L = 1.8, P = 0.55, A = Math.asin(P / L), W_ = 0.26, TH = 0.14;   // 정면이라 판 두께를 조금 두껍게 (책 시소 비율)   // 판 반 길이 · 받침 높이 · 최대 기울기 · 판 반 폭 · 두께 (m)
-const FW = 0.36, FD = 0.32, POST_H = 0.42, POST_U = 0.84, POST_W = 0.055;   // 받침 반 폭 · 반 깊이 · 손잡이 높이 · 위치(판 반 길이 비율) · 반 굵기                                              // 받침 반 폭 · 반 깊이
+const L = 1.8, P = 0.55, A = Math.asin(P / L), W_ = 0.16, TH = 0.09;   // 12-15 3D: 책 아랫장 시소 비율 (얇은 판)   // 정면이라 판 두께를 조금 두껍게 (책 시소 비율)   // 판 반 길이 · 받침 높이 · 최대 기울기 · 판 반 폭 · 두께 (m)
+const FW = 0.48, FD = 0.2, POST_H = 0.4, POST_U = 0.77, POST_W = 0.036;   // 12-15 3D: 책처럼 넓고 낮은 받침 · 판 끝 안쪽에 선 가는 손잡이   // 받침 반 폭 · 반 깊이 · 손잡이 높이 · 위치(판 반 길이 비율) · 반 굵기                                              // 받침 반 폭 · 반 깊이
 const params = new URLSearchParams(location.search);
 // 12-12: Vercel 에선 연결 주소를 /R/방번호 로 (대문자만 → QR 영숫자 모드 → 덜 자잘함). ?r= 도 그대로 받음
 const R_ID = ((params.get('r') || (location.pathname.match(/\/r\/([a-z0-9]+)\/?$/i) || [])[1] || '') + '').toLowerCase() || null;
@@ -280,13 +281,107 @@ const tiltOf = (o, b) => [Math.sin(wrap(o.gamma - b.gamma) * Math.PI / 180), Mat
    1) 작은 마스크 캔버스에 세 층을 R(그림자) G(받침) B(판+손잡이) 채널로 그림 (그림자는 흐리게)
    2) 45° 격자 칸마다 세 층의 농도를 읽어 점 반지름 ∝ √농도 로 찍음. 진한 곳은 점이 서로 붙어 덩어리처럼 (책의 AM 망점) */
 const mk = document.createElement('canvas'), mx = mk.getContext('2d', { willReadFrequently: true });
-const HT = { scale: 0.75, pitch: 0.02, shadow: 0.6, contact: 0.85, base: 0.8, plank: 0.86, rmax: 0.62 };   // pitch = 1 m 의 비율 (판 길이 ≈ 85칸, 책과 비슷한 굵기) · rmax: 진한 곳에서 점이 살짝 붙고 사이 구멍은 남게
+const HT = { scale: 0.75, pitch: 0.016, shadow: 0.6, contact: 0.85, base: 0.8, plank: 0.86, rmax: 0.62 };   // pitch = 1 m 의 비율 (판 길이 ≈ 85칸, 책과 비슷한 굵기) · rmax: 진한 곳에서 점이 살짝 붙고 사이 구멍은 남게
 function wrapBal(t, maxW) {   // 지금 ctx.font 기준. 한 줄에 안 들어가면 줄 수는 그대로, 줄 길이는 고르게
   const w = t.split(' '), mw = (x) => ctx.measureText(x).width;
   const brk = (lim) => { const L = []; let cur = ''; for (const x of w) { const n = cur ? cur + ' ' + x : x; if (mw(n) > lim && cur) { L.push(cur); cur = x; } else cur = n; } if (cur) L.push(cur); return L; };
   const n = brk(maxW).length; if (n < 2) return [t];
   let lo = 0, hi = maxW; for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (brk(m).length > n) lo = m; else hi = m; }
   return brk(hi);
+}
+
+/* ───────── 12-15 3D: three.js 로 시소를 살짝 3D 로 그리고, 면의 명암을 책 같은 45° 망점으로 (GPU 셰이더) ─────────
+   1) 농도 버퍼: 시소(판·손잡이·받침)를 면 방향에 따라 다른 농도로, 땅 그림자는 흐린 띠로 렌더
+   2) 망점 패스: 45° 격자 칸마다 농도를 읽어 점 반지름 ∝ √농도, 먹색 점만 투명 배경에 → 2D 캔버스에 얹음 */
+const G3 = { yaw: 12, pitch: 10, light: [-0.6, 0.9, 0.3], amb: 0.12, dMin: 0.12, dMax: 0.97,   // 빛: 왼쪽 위 앞 → 윗면 밝게, 앞면 중간, 빛 반대쪽 면 진하게
+  shadow: 0.62, contact: 0.85, rmax: 0.56 };
+let GL3 = null;
+function initGL3() {
+  if (GL3 !== null) return GL3;
+  GL3 = false;
+  if (typeof THREE === 'undefined') return GL3;
+  try {
+    const cv = document.createElement('canvas');
+    const r = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
+    r.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    const shade = new THREE.ShaderMaterial({
+      uniforms: { dMin: { value: G3.dMin }, dMax: { value: G3.dMax }, amb: { value: G3.amb }, Ld: { value: new THREE.Vector3(...G3.light) } },
+      vertexShader: 'varying vec3 vN; void main(){ vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform float dMin,dMax,amb; uniform vec3 Ld; varying vec3 vN; void main(){ vec3 n=normalize(vN); float b = amb + (1.0-amb)*max(dot(n, normalize(Ld)), 0.0); float d = mix(dMax, dMin, b); gl_FragColor = vec4(d,d,d,1.0); }',
+    });
+    // 땅 그림자: 흐린 띠 텍스처 (가운데 받침 발치는 더 진하게)
+    const tc = document.createElement('canvas'); tc.width = 512; tc.height = 64; const tg = tc.getContext('2d');
+    tg.fillStyle = '#000'; tg.fillRect(0, 0, 512, 64);   // 검은 바탕 위에 — 투명 바탕이면 거의 투명한 가장자리 픽셀의 색값이 진하게 남아 큰 점이 튐
+    tg.filter = 'blur(6px)'; tg.fillStyle = `rgb(${Math.round(255 * G3.shadow)},0,0)`; tg.fillRect(16, 16, 480, 32);
+    tg.filter = 'blur(5px)'; tg.globalCompositeOperation = 'lighter'; tg.fillStyle = `rgb(${Math.round(255 * (G3.contact - G3.shadow))},0,0)`; tg.fillRect(256 - 80, 20, 160, 24);
+    const tex = new THREE.CanvasTexture(tc);
+    const shadowM = new THREE.ShaderMaterial({ uniforms: { t: { value: tex } }, transparent: true, depthWrite: false,
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform sampler2D t; varying vec2 vU; void main(){ float d = texture2D(t, vU).r; gl_FragColor = vec4(d,d,d,d); }' });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(2 * L * 1.08, 0.7), shadowM);
+    ground.rotation.x = -Math.PI / 2; ground.position.y = 0.002; scene.add(ground);
+    // 받침: 삼각기둥
+    const tri = new THREE.Shape(); tri.moveTo(-FW, 0); tri.lineTo(0, P); tri.lineTo(FW, 0); tri.closePath();
+    const baseG = new THREE.ExtrudeGeometry(tri, { depth: 2 * FD, bevelEnabled: false }); baseG.translate(0, 0, -FD);
+    scene.add(new THREE.Mesh(baseG, shade));
+    // 판 + 손잡이 (받침 꼭대기를 축으로 회전)
+    const pivot = new THREE.Group(); pivot.position.set(0, P, 0); scene.add(pivot);
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(2 * L, TH, 2 * W_), shade); plank.position.y = TH / 2; pivot.add(plank);
+    for (const e of [-1, 1]) {
+      const h = TH / 2 + POST_H, post = new THREE.Mesh(new THREE.BoxGeometry(2 * POST_W, h, 2 * POST_W), shade);
+      post.position.set(e * L * POST_U, TH / 2 + h / 2, 0); pivot.add(post);
+    }
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+    const rt = new THREE.WebGLRenderTarget(4, 4);
+    // 망점 패스
+    const htM = new THREE.ShaderMaterial({
+      uniforms: { tD: { value: rt.texture }, res: { value: new THREE.Vector2(1, 1) }, pitch: { value: 10 }, rmax: { value: G3.rmax }, ink: { value: new THREE.Color(CFG.ink) } },
+      vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `uniform sampler2D tD; uniform vec2 res; uniform float pitch, rmax; uniform vec3 ink;
+        const float R = 0.70710678;
+        void main(){
+          vec2 p = gl_FragCoord.xy;
+          vec2 q = vec2(R*(p.x + p.y), R*(p.y - p.x)) / pitch;   // 45° 격자 좌표
+          vec2 b = floor(q);
+          float cov = 0.0;
+          for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+            vec2 c = (b + vec2(float(i), float(j)) + 0.5) * pitch;
+            vec2 s = vec2(R*(c.x - c.y), R*(c.x + c.y));             // 칸 가운데 → 화면
+            float d = 0.0;   // 칸 주변 9곳 평균 — 경계에서 점이 서서히 작아지게 (한 점만 읽으면 계단·튀는 큰 점)
+            for (int a = -1; a <= 1; a++) for (int e = -1; e <= 1; e++) d += texture2D(tD, (s + vec2(float(a), float(e)) * pitch * 0.42) / res).r;
+            d /= 9.0;
+            if (d < 0.04) continue;
+            float r = pitch * rmax * sqrt(d);
+            cov = max(cov, 1.0 - smoothstep(r - 0.75, r + 0.75, length(p - s)));
+          }
+          gl_FragColor = vec4(ink, cov);
+        }`,
+      transparent: true, depthTest: false,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), htM), qScene = new THREE.Scene(); qScene.add(quad);
+    const qCam = new THREE.Camera();
+    GL3 = { r, cv, scene, pivot, cam, rt, htM, qScene, qCam, w: 0, h: 0 };
+  } catch (e) { console.warn('3D 끔:', e); GL3 = false; }
+  return GL3;
+}
+function draw3D(Lo, bg, phi) {
+  if (Math.abs(Lo.th) > 1e-6) return false;   // 세로로 돌린 화면은 예전 2D 로
+  const g = initGL3(); if (!g) return false;
+  const W = Math.round(cw * dpr), H = Math.round(ch * dpr);
+  if (g.w !== W || g.h !== H) { g.w = W; g.h = H; g.r.setPixelRatio(1); g.r.setSize(W, H, false); g.rt.setSize(W, H); g.htM.uniforms.res.value.set(W, H); }
+  const U = Lo.U;
+  // 정사영 카메라: 장면 원점(땅 가운데)이 2D 때와 같은 화면 자리(ox, oy)에 오도록, 살짝 위·옆에서 봄
+  g.cam.left = -Lo.ox / U; g.cam.right = (cw - Lo.ox) / U; g.cam.top = Lo.oy / U; g.cam.bottom = -(ch - Lo.oy) / U; g.cam.updateProjectionMatrix();
+  const yw = G3.yaw * Math.PI / 180, pt = G3.pitch * Math.PI / 180, D = 20;
+  g.cam.position.set(D * Math.sin(yw) * Math.cos(pt), D * Math.sin(pt), D * Math.cos(yw) * Math.cos(pt)); g.cam.lookAt(0, 0, 0);
+  g.pivot.rotation.z = -phi;
+  g.htM.uniforms.pitch.value = Math.max(3.5, U * HT.pitch) * dpr;
+  g.r.setRenderTarget(g.rt); g.r.clear(); g.r.render(g.scene, g.cam);
+  g.r.setRenderTarget(null); g.r.clear(); g.r.render(g.qScene, g.qCam);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H); ctx.drawImage(g.cv, 0, 0, W, H);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return true;
 }
 let shownN = -1, prevS = null, movedAt = 0, enMix = 0, lastDraw = 0;
 function draw(now) {
@@ -330,6 +425,7 @@ function draw(now) {
     ctx.restore();
     return Lo;
   }
+  if (!draw3D(Lo, bg, phi)) {   // 12-15: 3D 가 안 되면(WebGL 없음·세로 화면) 예전 2D 망점
   // 1) 마스크
   const S = HT.scale, mw = Math.max(1, Math.ceil(cw * S)), mh = Math.max(1, Math.ceil(ch * S));
   if (mk.width !== mw || mk.height !== mh) { mk.width = mw; mk.height = mh; }
@@ -373,6 +469,7 @@ function draw(now) {
   ctx.fillStyle = shadowC; ctx.fill(paths[0]);
   ctx.fillStyle = base; ctx.fill(paths[1]);
   ctx.fillStyle = plank; ctx.fill(paths[2]);
+  }
 
   // 데스크톱: 판 위 문장 없음 (문장은 폰에만)
 
